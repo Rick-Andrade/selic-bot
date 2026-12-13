@@ -24,3 +24,19 @@ class ProcessAlreadyRunningError(ProcessManagerError):
 
 class ProcessStopError(ProcessManagerError):
     """Raised when a subprocess cannot be stopped."""
+
+
+class ClientStateError(MCPClientError):
+    """Raised when an operation is invalid for the current state."""
+
+
+class ClientInitializationError(MCPClientError):
+    """Raised when the MCP handshake fails."""
+
+
+class UnsupportedProtocolVersionError(ClientInitializationError):
+    """Raised when the server selects an unsupported protocol version."""
+
+
+class ClientCommunicationError(MCPClientError):
+    """Raised when communication with the MCP server fails."""
