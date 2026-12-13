@@ -176,3 +176,154 @@ def validate_request(message: dict) -> None:
             ErrorCode.INVALID_REQUEST,
             "Invalid request fields",
         )
+
+
+class ResponseValidationError(Exception):
+    """Raised when a JSON-RPC response is invalid."""
+
+
+class RemoteRPCError(Exception):
+    """Represents an error returned by a remote RPC endpoint."""
+
+    def __init__(
+        self,
+        code: int,
+        message: str,
+        data: Any = None,
+        request_id: int | str | None = None,
+    ):
+        super().__init__(
+            f"Remote RPC error {code}: {message}"
+        )
+
+        self.code = code
+        self.message = message
+        self.data = data
+        self.request_id = request_id
+
+
+def is_response(message: dict) -> bool:
+    """Check whether a message resembles a response."""
+
+    return (
+        isinstance(message, dict)
+        and "method" not in message
+        and (
+            "result" in message
+            or "error" in message
+        )
+    )
+
+
+def validate_response(message: dict) -> None:
+    """Validate a JSON-RPC response for the MCP client."""
+
+    if not isinstance(message, dict):
+        raise ResponseValidationError(
+            "Response must be an object"
+        )
+
+    if message.get("jsonrpc") != JSONRPC_VERSION:
+        raise ResponseValidationError(
+            "Invalid JSON-RPC version"
+        )
+
+    if "method" in message or "params" in message:
+        raise ResponseValidationError(
+            "Unexpected request fields in response"
+        )
+
+    has_result = "result" in message
+    has_error = "error" in message
+
+    if has_result == has_error:
+        raise ResponseValidationError(
+            "Response must contain either result or error"
+        )
+
+    request_id = message.get("id")
+
+    if has_result:
+        if type(request_id) not in (int, str):
+            raise ResponseValidationError(
+                "Invalid or missing response ID"
+            )
+
+        if not isinstance(message["result"], dict):
+            raise ResponseValidationError(
+                "MCP result must be an object"
+            )
+
+    if has_error:
+        if (
+            request_id is not None
+            and type(request_id) not in (int, str)
+        ):
+            raise ResponseValidationError(
+                "Invalid error response ID"
+            )
+
+        error = message["error"]
+
+        if not isinstance(error, dict):
+            raise ResponseValidationError(
+                "Error must be an object"
+            )
+
+        if type(error.get("code")) is not int:
+            raise ResponseValidationError(
+                "Invalid or missing error code"
+            )
+
+        if not isinstance(error.get("message"), str):
+            raise ResponseValidationError(
+                "Invalid or missing error message"
+            )
+
+
+def validate_response_id(
+    message: dict,
+    expected_id: int | str,
+) -> None:
+    """Verify that a response matches its request."""
+
+    if type(expected_id) not in (int, str):
+        raise ValueError("Invalid expected request ID")
+
+    received_id = message.get("id")
+
+    if (
+        type(received_id) is not type(expected_id)
+        or received_id != expected_id
+    ):
+        raise ResponseValidationError(
+            f"Response ID mismatch: "
+            f"expected {expected_id!r}, "
+            f"received {received_id!r}"
+        )
+
+
+def extract_response_result(
+    message: dict,
+    expected_id: int | str,
+) -> dict:
+    """Validate a response and return its result."""
+
+    validate_response(message)
+
+    validate_response_id(
+        message,
+        expected_id,
+    )
+
+    if "error" in message:
+        error = message["error"]
+
+        raise RemoteRPCError(
+            code=error["code"],
+            message=error["message"],
+            data=error.get("data"),
+            request_id=message["id"],
+        )
+
+    return message["result"]
