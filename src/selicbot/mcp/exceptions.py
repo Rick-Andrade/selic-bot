@@ -40,3 +40,15 @@ class UnsupportedProtocolVersionError(ClientInitializationError):
 
 class ClientCommunicationError(MCPClientError):
     """Raised when communication with the MCP server fails."""
+
+
+class ToolDiscoveryError(MCPClientError):
+    """Raised when tool discovery fails."""
+
+
+class UnsupportedCapabilityError(MCPClientError):
+    """Raised when a server capability is unavailable."""
+
+
+class ClientToolNotFoundError(MCPClientError):
+    """Raised when a tool is not present in the catalog."""

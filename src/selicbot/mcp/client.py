@@ -25,6 +25,13 @@ from selicbot.mcp.exceptions import (
     ClientCommunicationError,
 )
 
+from selicbot.mcp.tool_catalog import ToolCatalog
+
+from selicbot.mcp.exceptions import (
+    ToolDiscoveryError,
+    UnsupportedCapabilityError,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +43,9 @@ SUPPORTED_PROTOCOL_VERSIONS = (
 DEFAULT_PROTOCOL_VERSION = (
     SUPPORTED_PROTOCOL_VERSIONS[0]
 )
+
+MAX_TOOL_PAGES = 100
+MAX_DISCOVERED_TOOLS = 256
 
 
 class ClientState(Enum):
@@ -74,6 +84,9 @@ class MCPClient:
         self._protocol_version: str | None = None
         self._server_info: dict = {}
         self._capabilities: dict = {}
+
+        self._tool_catalog = ToolCatalog()
+        self._tools_discovered = False
 
     @property
     def state(self) -> ClientState:
@@ -160,6 +173,9 @@ class MCPClient:
         self._server_info = {}
         self._capabilities = {}
         self._request_id = 0
+
+        self._tool_catalog.clear()
+        self._tools_discovered = False
 
     def _abort_session(self) -> None:
         """Mark a failed session and release its process."""
@@ -426,3 +442,125 @@ class MCPClient:
     ):
         self.close()
         return False
+
+
+    @property
+    def tools(self) -> list[dict]:
+        """Return the currently cached tool catalog."""
+
+        return self._tool_catalog.list_tools()
+
+    def _require_tools_capability(self) -> None:
+        """Ensure that the server supports tools."""
+
+        if not isinstance(
+            self._capabilities.get("tools"),
+            dict,
+        ):
+            raise UnsupportedCapabilityError(
+                "Server does not support tools"
+            )
+
+    def list_tools(
+        self,
+        refresh: bool = False,
+    ) -> list[dict]:
+        """Discover and cache available MCP tools."""
+
+        self._require_ready()
+        self._require_tools_capability()
+
+        if self._tools_discovered and not refresh:
+            return self._tool_catalog.list_tools()
+
+        discovered_tools = []
+        seen_cursors = set()
+
+        cursor = None
+
+        for _ in range(MAX_TOOL_PAGES):
+
+            params = (
+                {"cursor": cursor}
+                if cursor is not None
+                else None
+            )
+
+            result = self._send_request(
+                method="tools/list",
+                params=params,
+            )
+
+            page_tools = result.get("tools")
+
+            if not isinstance(page_tools, list):
+                raise ToolDiscoveryError(
+                    "Invalid or missing tools list"
+                )
+
+            if (
+                len(discovered_tools) + len(page_tools)
+                > MAX_DISCOVERED_TOOLS
+            ):
+                raise ToolDiscoveryError(
+                    "Maximum tool count exceeded"
+                )
+
+            discovered_tools.extend(page_tools)
+
+            if "nextCursor" not in result:
+
+                self._tool_catalog.replace(
+                    discovered_tools
+                )
+
+                self._tools_discovered = True
+
+                logger.debug(
+                    "Discovered %d MCP tools",
+                    len(self._tool_catalog),
+                )
+
+                return self._tool_catalog.list_tools()
+
+            next_cursor = result["nextCursor"]
+
+            if not isinstance(next_cursor, str):
+                raise ToolDiscoveryError(
+                    "Invalid pagination cursor"
+                )
+
+            if next_cursor in seen_cursors:
+                raise ToolDiscoveryError(
+                    "Repeated pagination cursor"
+                )
+
+            seen_cursors.add(next_cursor)
+
+            cursor = next_cursor
+
+        raise ToolDiscoveryError(
+            "Maximum tool pagination limit exceeded"
+        )
+
+    def has_tool(self, name: str) -> bool:
+        """Check whether a remote tool exists."""
+
+        self._require_ready()
+        self._require_tools_capability()
+
+        if not self._tools_discovered:
+            self.list_tools()
+
+        return self._tool_catalog.has_tool(name)
+
+    def get_tool(self, name: str) -> dict:
+        """Retrieve a remote tool definition."""
+
+        self._require_ready()
+        self._require_tools_capability()
+
+        if not self._tools_discovered:
+            self.list_tools()
+
+        return self._tool_catalog.get_tool(name)
